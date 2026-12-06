@@ -1,0 +1,29 @@
+name: Diagnose engine config
+on: workflow_dispatch
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install deps
+        run: |
+          sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update -qq && sudo apt-get build-dep -y -qq libreoffice >/dev/null
+          sudo apt-get install -y -qq nasm gperf bison flex ant >/dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" >/dev/null
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Inspect
+        run: |
+          git clone -q --depth 1 https://gerrit.collaboraoffice.com/online src
+          cd src
+          echo "===== CI files"; ls -a; ls .github/workflows 2>/dev/null; find . -maxdepth 3 \( -iname '*jenkins*' -o -iname '*.yml' -o -iname '*android*build*' -o -iname '*ci*' \) -not -path './browser/node_modules/*' | head -40
+          echo "===== engine CI"; ls -a engine | head -80
+          echo "===== TargetLocations for_build"; sed -n '395,430p' engine/solenv/gbuild/TargetLocations.mk
+          echo "===== CPAndroidCommon"; cat engine/distro-configs/CPAndroidCommon.conf
+          cd engine
+          printf -- "--with-android-ndk=$ANDROID_HOME/ndk/29.0.14206865\n--with-android-sdk=$ANDROID_HOME\n--with-distro=CPAndroidAarch64\n" > autogen.input
+          ./autogen.sh > ../ag.log 2>&1; echo "autogen rc=$?"
+          echo "===== cross vars"; grep -nE "CROSS_COMPILING|WORKDIR_FOR_BUILD|BUILDDIR_FOR_BUILD|INSTDIR_FOR_BUILD|^export OS=|host_os|BUILD_PLATFORM|HOST_PLATFORM" config_host.mk | head -30
+          echo "===== config_build head"; head -5 config_build.mk 2>/dev/null; grep -n "CROSS_COMPILING" config_build.mk | head
+          echo "===== Makefile.in cross"; grep -n -i "cross" Makefile.in | head -40
+          echo "===== android README"; sed -n '1,200p' ../android/README.md
