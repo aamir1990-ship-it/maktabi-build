@@ -80,13 +80,11 @@ jobs:
           ccache -z
           set +e
           # Leave time to save the cache if the build does not finish in one run.
-          # Upstream main looks for build-machine tools (svidl, concat-deps ...) under workdir/
-          # although they are built under workdir_for_build/. Link them across and continue.
-          link_tools() {
-            mkdir -p workdir/LinkTarget/Executable
-            for t in workdir_for_build/LinkTarget/Executable/*; do
-              [ -f "$t" ] && [ ! -e "workdir/LinkTarget/Executable/$(basename "$t")" ] && ln -s "$PWD/$t" "workdir/LinkTarget/Executable/$(basename "$t")"
-            done
+          # The build-side configure leaves *_FOR_BUILD pointing at the target dirs, while the
+          # build-machine tools are made in workdir_for_build/instdir_for_build. Point them there.
+          sed -i -E 's,^(export (WORKDIR|INSTDIR|INSTROOT)_FOR_BUILD=.*/)(workdir|instdir)(/|$),\1\3_for_build\4,' config_host.mk
+          grep -E "^export (WORKDIR|INSTDIR|INSTROOT)_FOR_BUILD=" config_host.mk
+          timeout 270m make -j$(nproc) > ../../make.log 2>&1; rc=$?
             ls workdir/LinkTarget/Executable | head -40
           }
           START=$(date +%s); rc=1
