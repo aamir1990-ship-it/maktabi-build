@@ -80,7 +80,24 @@ jobs:
           ccache -z
           set +e
           # Leave time to save the cache if the build does not finish in one run.
-          timeout 270m make -j$(nproc) > ../../make.log 2>&1; rc=$?
+          # Upstream main looks for build-machine tools (svidl, concat-deps ...) under workdir/
+          # although they are built under workdir_for_build/. Link them across and continue.
+          link_tools() {
+            mkdir -p workdir/LinkTarget/Executable
+            for t in workdir_for_build/LinkTarget/Executable/*; do
+              [ -f "$t" ] && [ ! -e "workdir/LinkTarget/Executable/$(basename "$t")" ] && ln -s "$PWD/$t" "workdir/LinkTarget/Executable/$(basename "$t")"
+            done
+            ls workdir/LinkTarget/Executable | head -40
+          }
+          START=$(date +%s); rc=1
+          for attempt in 1 2 3 4; do
+            LEFT=$(( 270*60 - ($(date +%s) - START) )); [ $LEFT -gt 60 ] || { rc=124; break; }
+            timeout ${LEFT}s make -j$(nproc) > ../../make.log 2>&1; rc=$?
+            echo "make attempt $attempt: rc=$rc"
+            [ $rc -eq 0 ] || [ $rc -eq 124 ] && break
+            grep -q "workdir/LinkTarget/Executable/[a-z_-]*: not found" ../../make.log || break
+            link_tools
+          done
           ccache -s | head -20
           echo "===== first problems"; grep -n -m 8 -B25 -A5 -E "\*\*\* |Error [0-9]|error:|not found|No such file" ../../make.log | head -300
           echo "===== cross-toolset / build platform"; grep -n -iE "cross|config_build|build platform" ../../make.log | head -40
