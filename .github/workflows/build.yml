@@ -82,7 +82,9 @@ jobs:
           # Leave time to save the cache if the build does not finish in one run.
           timeout 270m make -j$(nproc) > ../../make.log 2>&1; rc=$?
           ccache -s | head -20
-          grep -n -B2 -A8 -E "\*\*\* |Error [0-9]|error:" ../../make.log | head -150
+          echo "===== first problems"; grep -n -m 8 -B25 -A5 -E "\*\*\* |Error [0-9]|error:|not found|No such file" ../../make.log | head -300
+          echo "===== cross-toolset / build platform"; grep -n -iE "cross|config_build|build platform" ../../make.log | head -40
+          echo "===== autogen tail"; tail -40 ../../autogen.log; ls config_build* workdir/LinkTarget/Executable 2>&1 | head -30
           tail -60 ../../make.log
           if [ $rc -eq 124 ]; then echo "partial=1" >> "$GITHUB_OUTPUT"; echo "::warning::Engine build hit the time limit; rerun to continue from the cache."; exit 0; fi
           exit $rc
