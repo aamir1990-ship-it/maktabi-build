@@ -84,6 +84,10 @@ jobs:
           # build-machine tools are made in workdir_for_build/instdir_for_build. Point them there.
           sed -i -E 's,^(export (WORKDIR|INSTDIR|INSTROOT)_FOR_BUILD=.*/)(workdir|instdir)(/|$),\1\3_for_build\4,' config_host.mk
           grep -E "^export (WORKDIR|INSTDIR|INSTROOT)_FOR_BUILD=" config_host.mk
+          # pocheck only lints translation files and is not part of the cross toolset: stub it.
+          mkdir -p workdir_for_build/LinkTarget/Executable
+          [ -e workdir_for_build/LinkTarget/Executable/pocheck ] || printf '#!/bin/sh\nexit 0\n' > workdir_for_build/LinkTarget/Executable/pocheck
+          chmod +x workdir_for_build/LinkTarget/Executable/pocheck
           timeout 270m make -j$(nproc) > ../../make.log 2>&1; rc=$?
           ccache -s | head -20
           echo "===== first problems"; grep -n -m 8 -B25 -A5 -E "\*\*\* |Error [0-9]|error:|not found|No such file" ../../make.log | head -300
