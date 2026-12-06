@@ -1,0 +1,139 @@
+name: Build Maktabi (LibreOffice engine)
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: Collabora Online branch or commit
+        default: main
+
+permissions:
+  contents: write
+
+env:
+  NDK_VERSION: "29.0.14206865"
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 6G
+  CCACHE_COMPRESS: "1"
+  APP_ID: com.maktabi.office2
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/node_modules /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /opt/hostedtoolcache/CodeQL /usr/local/julia* /opt/az /usr/share/miniconda || true
+          sudo docker image prune --all --force >/dev/null || true
+          df -h /; nproc; free -g
+
+      - name: Install build dependencies
+        run: |
+          sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update -qq
+          sudo apt-get build-dep -y -qq libreoffice >/dev/null
+          sudo apt-get install -y -qq ccache nasm gperf bison flex autoconf automake libtool pkg-config zip unzip ant junit4 xsltproc libxml2-utils python3-polib python3-lxml npm >/dev/null
+          ccache --version | head -1
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Android NDK and platform
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "platforms;android-37" "build-tools;37.0.0" >/dev/null || \
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+          ls "$ANDROID_HOME/ndk" "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
+
+      - name: Fetch sources
+        run: |
+          git clone --depth 1 --branch "${{ inputs.upstream_ref }}" https://gerrit.collaboraoffice.com/online src || \
+            (git clone --depth 50 https://gerrit.collaboraoffice.com/online src && git -C src checkout "${{ inputs.upstream_ref }}")
+          git -C src log -1 --format='upstream %H %cd'
+          git clone --depth 1 https://gerrit.collaboraoffice.com/translations src/engine/translations || echo "translations not available"
+          echo "===== appSettings.gradle.in"; cat src/android/app/appSettings.gradle.in
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-arm64-${{ github.run_id }}
+          restore-keys: ccache-arm64-
+
+      - name: Build LibreOffice engine (arm64)
+        id: engine
+        run: |
+          cd src/engine
+          cat > autogen.input <<EOT
+          --with-android-ndk=$ANDROID_HOME/ndk/$NDK_VERSION
+          --with-android-sdk=$ANDROID_HOME
+          --with-distro=CPAndroidAarch64
+          --with-lang=ar
+          --enable-ccache
+          EOT
+          sed -i 's/^ *//' autogen.input
+          ./autogen.sh > ../../autogen.log 2>&1 || { tail -80 ../../autogen.log; exit 1; }
+          ccache -z
+          # Leave time to save the cache if the build does not finish in one run.
+          timeout 270m make -j$(nproc) > ../../make.log 2>&1; rc=$?
+          ccache -s | head -20
+          tail -60 ../../make.log
+          if [ $rc -eq 124 ]; then echo "partial=1" >> "$GITHUB_OUTPUT"; echo "::warning::Engine build hit the time limit; rerun to continue from the cache."; exit 0; fi
+          exit $rc
+
+      - name: Save compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-arm64-${{ github.run_id }}
+
+      - name: Build app native layer
+        if: steps.engine.outputs.partial != '1'
+        run: |
+          cd src
+          ./autogen.sh > ../online-autogen.log 2>&1 || { tail -60 ../online-autogen.log; exit 1; }
+          ./configure --enable-androidapp --with-lo-builddir="$PWD/engine" --with-app-name="مكتبي" --with-vendor="Maktabi" --with-info-url="https://github.com/aamir1990-ship-it/maktabi-build" --disable-werror > ../online-configure.log 2>&1 || { tail -80 ../online-configure.log; cat config.log | tail -60; exit 1; }
+          make -j$(nproc) > ../online-make.log 2>&1 || { tail -100 ../online-make.log; exit 1; }
+          tail -15 ../online-make.log
+
+      - name: Rebrand and build APK
+        if: steps.engine.outputs.partial != '1'
+        run: |
+          cd src/android
+          sed -i "s/applicationId *[\"'][^\"']*[\"']/applicationId \"$APP_ID\"/" app/appSettings.gradle
+          grep -n "applicationId\|versionCode\|versionName" app/appSettings.gradle || true
+          ./gradlew --no-daemon assembleRelease > ../../gradle.log 2>&1 || { tail -100 ../../gradle.log; exit 1; }
+          find . -name "*.apk" -path "*release*" | tee ../../apks.txt
+
+      - name: Sign APK
+        if: steps.engine.outputs.partial != '1'
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          if [ -n "$KEYSTORE_B64" ]; then echo "$KEYSTORE_B64" | base64 -d > key.jks; PW="$KEYSTORE_PASSWORD"; else PW=temp-pass-123; keytool -genkeypair -keystore key.jks -alias maktabi -keyalg RSA -keysize 2048 -validity 10000 -storepass $PW -keypass $PW -dname "CN=Maktabi" >/dev/null 2>&1; echo "::warning::No permanent signing key; using a temporary one."; fi
+          APK=$(grep -i arm64 apks.txt | head -1); [ -n "$APK" ] || APK=$(head -1 apks.txt)
+          "$BT/zipalign" -f -p 4 "src/android/$APK" aligned.apk
+          "$BT/apksigner" sign --ks key.jks --ks-pass pass:$PW --key-pass pass:$PW --out maktabi-${{ github.run_number }}.apk aligned.apk
+          ls -la maktabi-*.apk
+
+      - name: Publish release
+        if: steps.engine.outputs.partial != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v2.0.${{ github.run_number }}" maktabi-${{ github.run_number }}.apk --repo "${{ github.repository }}" \
+            --title "مكتبي 2.0.${{ github.run_number }}" --notes "Built from Collabora Office / LibreOffice sources (MPL-2.0): https://gerrit.collaboraoffice.com/online"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: "*.log"
