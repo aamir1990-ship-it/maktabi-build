@@ -78,9 +78,11 @@ jobs:
           sed -i 's/^ *//' autogen.input
           ./autogen.sh > ../../autogen.log 2>&1 || { tail -80 ../../autogen.log; exit 1; }
           ccache -z
+          set +e
           # Leave time to save the cache if the build does not finish in one run.
           timeout 270m make -j$(nproc) > ../../make.log 2>&1; rc=$?
           ccache -s | head -20
+          grep -n -B2 -A8 -E "\*\*\* |Error [0-9]|error:" ../../make.log | head -150
           tail -60 ../../make.log
           if [ $rc -eq 124 ]; then echo "partial=1" >> "$GITHUB_OUTPUT"; echo "::warning::Engine build hit the time limit; rerun to continue from the cache."; exit 0; fi
           exit $rc
