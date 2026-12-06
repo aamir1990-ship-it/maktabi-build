@@ -85,17 +85,6 @@ jobs:
           sed -i -E 's,^(export (WORKDIR|INSTDIR|INSTROOT)_FOR_BUILD=.*/)(workdir|instdir)(/|$),\1\3_for_build\4,' config_host.mk
           grep -E "^export (WORKDIR|INSTDIR|INSTROOT)_FOR_BUILD=" config_host.mk
           timeout 270m make -j$(nproc) > ../../make.log 2>&1; rc=$?
-            ls workdir/LinkTarget/Executable | head -40
-          }
-          START=$(date +%s); rc=1
-          for attempt in 1 2 3 4; do
-            LEFT=$(( 270*60 - ($(date +%s) - START) )); [ $LEFT -gt 60 ] || { rc=124; break; }
-            timeout ${LEFT}s make -j$(nproc) > ../../make.log 2>&1; rc=$?
-            echo "make attempt $attempt: rc=$rc"
-            [ $rc -eq 0 ] || [ $rc -eq 124 ] && break
-            grep -q "workdir/LinkTarget/Executable/[a-z_-]*: not found" ../../make.log || break
-            link_tools
-          done
           ccache -s | head -20
           echo "===== first problems"; grep -n -m 8 -B25 -A5 -E "\*\*\* |Error [0-9]|error:|not found|No such file" ../../make.log | head -300
           echo "===== cross-toolset / build platform"; grep -n -iE "cross|config_build|build platform" ../../make.log | head -40
