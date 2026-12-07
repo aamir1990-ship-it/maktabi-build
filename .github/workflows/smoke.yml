@@ -5,6 +5,9 @@ on:
       tag:
         description: Release tag to test
         required: true
+      api:
+        description: Android API level
+        default: "30"
 permissions:
   contents: write
 jobs:
@@ -21,7 +24,7 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ inputs.api }}
           target: google_apis
           arch: x86_64
           ram-size: 4096M
@@ -32,4 +35,4 @@ jobs:
         if: always()
         run: |
           git config user.name "github-actions" && git config user.email "actions@github.com"
-          git checkout --orphan smoke-results && git rm -rqf --cached . && git add -f shots && git commit -qm "screenshots" && git push -f origin smoke-results
+          mv shots shots-api${{ inputs.api }} && git checkout --orphan smoke-results-${{ inputs.api }} && git rm -rqf --cached . && git add -f shots-api${{ inputs.api }} && git commit -qm "screenshots" && git push -f origin smoke-results-${{ inputs.api }}
