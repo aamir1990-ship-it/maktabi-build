@@ -119,6 +119,9 @@ jobs:
           cd src/android
           sed -i "s/applicationId *[\"'][^\"']*[\"']/applicationId \"$APP_ID\"/" app/appSettings.gradle
           grep -n "applicationId\|versionCode\|versionName" app/appSettings.gradle || true
+          # Compress native libraries and extract them at install: works on every Android version
+          # and makes the download much smaller.
+          printf '\nandroid { packaging { jniLibs { useLegacyPackaging = true } } }\n' >> app/build.gradle
           ./gradlew --no-daemon assembleRelease > ../../gradle.log 2>&1 || { tail -100 ../../gradle.log; exit 1; }
           find . -name "*.apk" -path "*release*" | tee ../../apks.txt
 
@@ -134,6 +137,9 @@ jobs:
           "$BT/zipalign" -f -p 4 "src/android/$APK" aligned.apk
           "$BT/apksigner" sign --ks key.jks --ks-pass pass:$PW --key-pass pass:$PW --out maktabi-${{ github.run_number }}.apk aligned.apk
           ls -la maktabi-*.apk
+          "$BT/apksigner" verify --verbose maktabi-${{ github.run_number }}.apk | head -8
+          "$BT/aapt2" dump badging maktabi-${{ github.run_number }}.apk | grep -E "^package|sdkVersion|native-code" || true
+          "$BT/aapt2" dump xmltree --file AndroidManifest.xml maktabi-${{ github.run_number }}.apk | grep -iE "extractNativeLibs|minSdk|targetSdk" || true
 
       - name: Publish release
         if: steps.engine.outputs.partial != '1'
