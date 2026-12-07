@@ -122,7 +122,14 @@ jobs:
           # Compress native libraries and extract them at install: works on every Android version
           # and makes the download much smaller.
           printf '\nandroid { packaging { jniLibs { useLegacyPackaging = true } } }\n' >> app/build.gradle
-          ./gradlew --no-daemon assembleRelease > ../../gradle.log 2>&1 || { tail -100 ../../gradle.log; exit 1; }
+          # Maven Central sometimes answers 429 (rate limit): retry a few times.
+          ok=0
+          for i in 1 2 3 4; do
+            if ./gradlew --no-daemon assembleRelease > ../../gradle.log 2>&1; then ok=1; break; fi
+            grep -q "status code 429\|Could not GET\|Could not resolve" ../../gradle.log || break
+            echo "gradle download problem, retry $i"; sleep $((i*90))
+          done
+          [ $ok = 1 ] || { tail -100 ../../gradle.log; exit 1; }
           find . -name "*.apk" -path "*release*" | tee ../../apks.txt
 
       - name: Sign APK
