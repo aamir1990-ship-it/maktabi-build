@@ -1,0 +1,35 @@
+name: Emulator smoke test
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to test
+        required: true
+permissions:
+  contents: write
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download APK
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release download "${{ inputs.tag }}" --repo "${{ github.repository }}" --pattern "*.apk" --output app.apk && ls -la app.apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          ram-size: 4096M
+          disk-size: 6000M
+          disable-animations: true
+          script: bash smoke/run.sh
+      - name: Push screenshots
+        if: always()
+        run: |
+          git config user.name "github-actions" && git config user.email "actions@github.com"
+          git checkout --orphan smoke-results && git rm -rqf --cached . && git add -f shots && git commit -qm "screenshots" && git push -f origin smoke-results
